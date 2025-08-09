@@ -17,35 +17,48 @@ const displayUserPosts = async (targetUserId = null) => {
     const user = JSON.parse(localStorage.getItem("user"));
     if (!user) {
       setAlert("Please log in to view your posts.", "warning");
+      showEmptyState();
       return;
     }
     userId = user.id;
   }
 
-  currentPage = currentPage + 1;
+  // Only increment currentPage if we're loading more posts (not initial load)
+  if (currentPage === 0) {
+    currentPage = 1;
+  } else {
+    currentPage = currentPage + 1;
+  }
+
+  console.log(`Fetching posts for user ${userId}, page ${currentPage}`);
 
   let response = await fetchUserPosts(userId, currentPage);
-  if (!response || !response.data) {
+  if (!response) {
     console.log("No valid response received");
-    return;
-  }
-
-  let posts = response.data;
-  let lastPage = response.meta ? response.meta.last_page : 1;
-
-  if (response.meta && currentPage > lastPage) {
-    return;
-  }
-
-  // If no posts found, show empty state
-  if (!posts || posts.length === 0) {
     if (currentPage === 1) {
       showEmptyState();
     }
     return;
   }
 
-  console.log("Rendering", posts.length, "posts");
+  let posts = response.data || [];
+  let lastPage = response.meta ? response.meta.last_page : 1;
+
+  if (response.meta && currentPage > lastPage) {
+    console.log("Reached last page");
+    return;
+  }
+
+  // If no posts found, show empty state
+  if (!posts || posts.length === 0) {
+    if (currentPage === 1) {
+      console.log("No posts found for user", userId);
+      showEmptyState();
+    }
+    return;
+  }
+
+  console.log("Rendering", posts.length, "posts for user", userId);
 
   for (let post of posts) {
     const profileImage =
@@ -134,20 +147,21 @@ const fetchUserPosts = async (userId, currentPage = 1) => {
     );
 
     // The data from the API is usually in `response.data`
-    posts = response.data;
+    const userPosts = response.data;
 
     console.log(
       "User posts fetched successfully! Found",
-      posts.data ? posts.data.length : 0,
+      userPosts.data ? userPosts.data.length : 0,
       "posts"
     );
-    return posts;
+    return userPosts;
   } catch (error) {
     // If an error occurs, the catch block will run
     console.error("Error fetching user posts:", error);
 
     // If no posts found for user (404), show empty state instead of error
     if (error.response && error.response.status === 404) {
+      console.log("No posts found for user ID:", userId);
       return { data: [], meta: { last_page: 1 } };
     }
 
@@ -185,16 +199,18 @@ const fetchUserPostsTotal = async (userId) => {
       `${baseUrl}/users/${userId}/posts?limit=1&page=1`
     );
     const meta = resp.data && resp.data.meta ? resp.data.meta : null;
+    console.log("Posts meta for user", userId, ":", meta);
+    
     // Prefer meta.total if provided, else fallback to data length
-    return (
-      (meta && (meta.total || meta.Total)) ??
-      (resp.data && Array.isArray(resp.data.data)
-        ? resp.data.data.length
-        : 0) ??
-      0
-    );
+    const total = (meta && (meta.total || meta.Total)) ?? 0;
+    console.log("Total posts for user", userId, ":", total);
+    return total;
   } catch (error) {
     console.error("Error fetching user posts total:", error);
+    // If 404, user has no posts
+    if (error.response && error.response.status === 404) {
+      return 0;
+    }
     return 0;
   }
 };
@@ -316,8 +332,13 @@ let editPost = (postObject) => {
   modal.show();
 };
 
-// Delete Post Function
+// Delete Post Function with Authentication Check
 let deletePost = async (postId) => {
+  // Check authentication before proceeding
+  if (!checkTokenBeforeRequest()) {
+    return; // Stop if not logged in
+  }
+
   // Show confirmation dialog
   const confirmDelete = confirm(
     "Are you sure you want to delete this post? This action cannot be undone."
@@ -327,174 +348,291 @@ let deletePost = async (postId) => {
     return; // User cancelled the deletion
   }
 
-  let token = localStorage.getItem("token");
-  const URL = `${baseUrl}/posts/${postId}`;
-  const config = {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  };
+  showLoader(); // Show loader during deletion
+
   try {
-    const response = await axios.delete(URL, config);
+    const token = localStorage.getItem("token");
+    
+    const response = await axios.delete(
+      `${baseUrl}/posts/${postId}`,
+      {
+        timeout: 10 * 1000, // 10 seconds timeout
+        headers: {
+          Authorization: `Bearer ${token}`,
+        }
+      }
+    );
+    
     setAlert("Post deleted successfully", "success");
     renderUserSummary();
     cards.innerHTML = "";
     currentPage = 0;
     displayUserPosts();
+    
   } catch (error) {
     console.error("Error deleting post:", error);
-    setAlert("Error deleting post. Please try again later.", "danger");
+    
+    let errorMessage = "Error deleting post. Please try again later.";
+    
+    // Handle specific error types
+    if (error.code === 'ECONNABORTED') {
+      errorMessage = "Delete request timed out. Please check your internet connection and try again.";
+    } else if (error.response?.status === 401) {
+      errorMessage = "Your session has expired. Please log in again.";
+      clearAuthData();
+      navBar();
+    } else if (error.response?.status === 403) {
+      errorMessage = "You don't have permission to delete this post.";
+    } else if (error.response?.status === 404) {
+      errorMessage = "Post not found. It may have already been deleted.";
+    } else if (error.response?.data?.message) {
+      errorMessage = error.response.data.message;
+    }
+    
+    setAlert(errorMessage, "danger");
+    
+  } finally {
+    hideLoader(); // Hide loader after success or error
   }
 };
 
-// createPost Function
+// createPost Function with Input Sanitization and Authentication Check
 const createPost = async () => {
-  showLoader(); // Show loader at the beginning
+  // Check authentication before proceeding
+  if (!checkTokenBeforeRequest()) {
+    return; // Stop if not logged in
+  }
 
   const titleInput = document.getElementById("postTitle");
   const bodyInput = document.getElementById("postContent");
   const imageInput = document.getElementById("postImage");
 
-  const title = titleInput.value;
-  const body = bodyInput.value;
+  // Sanitize inputs
+  const title = sanitizeInput(titleInput.value.trim());
+  const body = sanitizeInput(bodyInput.value.trim());
   const image = imageInput.files[0];
 
-  // Client-side image size validation
-  const MAX_IMAGE_SIZE_MB = 5;
-  const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024; // 5MB
-
-  if (image && image.size > MAX_IMAGE_SIZE_BYTES) {
-    setAlert(
-      `Image size exceeds the maximum limit of ${MAX_IMAGE_SIZE_MB}MB. Please choose a smaller image.`,
-      "danger"
-    );
-    closeModal("createPostModal");
-    hideLoader(); // Hide loader if validation fails
-    return; // Stop the function execution
+  // Basic validation
+  if (!title || !body) {
+    setAlert("Please fill in both title and content", "warning");
+    return;
   }
 
-  // here we will use formdata to send the image to the server and json is not
-  // used to send the image only text data is sent by json
-  const formData = new FormData();
-  formData.append("title", title);
-  formData.append("body", body);
-  formData.append("image", image);
-  const url = "https://tarmeezacademy.com/api/v1/posts";
-  const token = localStorage.getItem("token");
-  const config = {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  };
+  // Validate title format
+  if (!validatePostTitle(title)) {
+    setAlert("Title must be 3-100 characters and contain only letters, numbers, spaces, and basic punctuation", "warning");
+    return;
+  }
+
+  // Validate content format
+  if (!validatePostContent(body)) {
+    setAlert("Content must be 10-1000 characters and contain only letters, numbers, spaces, and basic punctuation", "warning");
+    return;
+  }
+
+  showLoader(); // Show loader after validation passes
 
   try {
-    const response = await axios.post(url, formData, config);
+    // Prepare form data
+    const formData = new FormData();
+    formData.append("title", title);
+    formData.append("body", body);
+    
+    if (image) {
+      const validation = await validateFile(image);
+      if (!validation.valid) {
+        setAlert(validation.error, "danger");
+        hideLoader();
+        return;
+      }
+
+      // Sanitize filename
+      const sanitizedFile = new File([image], sanitizeFileName(image.name), {
+        type: image.type,
+      });
+
+      formData.append("image", sanitizedFile);
+    }
+
+    const token = localStorage.getItem("token");
+    
+    // Use axios with timeout protection for file uploads
+    const response = await axios.post(
+      "https://tarmeezacademy.com/api/v1/posts",
+      formData,
+      {
+        timeout: 30 * 1000, // 30 seconds for file upload
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'multipart/form-data'
+        }
+      }
+    );
+
     setAlert("Post created successfully", "success");
+    
+    // Clear form fields
+    titleInput.value = "";
+    bodyInput.value = "";
+    imageInput.value = "";
+    closeModal("createPostModal");
+    
+    // Refresh posts and summary
     renderUserSummary();
     cards.innerHTML = "";
     currentPage = 0;
     displayUserPosts();
+    
   } catch (error) {
     console.error("Error during post creation:", error);
-    let errorMessage = "An unexpected error occurred.";
-    if (error.response) {
-      if (error.response.status === 413) {
-        errorMessage = "Image too large. Please upload a smaller image.";
-      } else if (error.response.data && error.response.data.message) {
-        errorMessage = error.response.data.message;
-      } else {
-        errorMessage = `Server error: ${error.response.status}`;
-      }
-    } else if (error.request) {
-      errorMessage = "Network error: No response received from server.";
-    } else {
-      errorMessage = error.message;
+    
+    let errorMessage = "Failed to create post. Please try again.";
+    
+    // Handle specific error types
+    if (error.code === 'ECONNABORTED') {
+      errorMessage = "Post creation timed out. Please check your internet connection and try again.";
+    } else if (error.response?.status === 413) {
+      errorMessage = "Image too large. Please upload a smaller image.";
+    } else if (error.response?.status === 401) {
+      errorMessage = "Your session has expired. Please log in again.";
+      clearAuthData();
+      navBar();
+    } else if (error.response?.status === 422) {
+      errorMessage = "Please check your input data and try again.";
+    } else if (error.response?.data?.message) {
+      errorMessage = error.response.data.message;
+    } else if (error.message.includes("Network Error")) {
+      errorMessage = "Network connection problem. Please check your internet and try again.";
     }
+    
     setAlert(errorMessage, "danger");
-    closeModal("registerModal");
+    closeModal("createPostModal");
+    
   } finally {
     hideLoader(); // Hide loader after success or error
   }
-
-  titleInput.value = "";
-  bodyInput.value = "";
-  imageInput.value = "";
-  closeModal("createPostModal");
 };
 
-// updatePost Function
+// updatePost Function with Input Sanitization and Authentication Check
 const updatePost = async () => {
+  // Check authentication before proceeding
+  if (!checkTokenBeforeRequest()) {
+    return; // Stop if not logged in
+  }
+
   const titleInput = document.getElementById("updatepostTitle");
   const bodyInput = document.getElementById("updatepostContent");
   const imageInput = document.getElementById("updatepostImage");
 
-  const title = titleInput.value;
-  const body = bodyInput.value;
+  // Sanitize inputs
+  const title = sanitizeInput(titleInput.value.trim());
+  const body = sanitizeInput(bodyInput.value.trim());
   const image = imageInput.files[0];
 
-  // Client-side image size validation
-  const MAX_IMAGE_SIZE_MB = 5;
-  const MAX_IMAGE_SIZE_BYTES = MAX_IMAGE_SIZE_MB * 1024 * 1024; // 5MB
-
-  if (image && image.size > MAX_IMAGE_SIZE_BYTES) {
-    setAlert(
-      `Image size exceeds the maximum limit of ${MAX_IMAGE_SIZE_MB}MB. Please choose a smaller image.`,
-      "danger"
-    );
-    closeModal("updatePostModal");
-
-    return; // Stop the function execution
+  // Basic validation
+  if (!title || !body) {
+    setAlert("Please fill in both title and content", "warning");
+    return;
   }
-  // here we will use formdata to send the image to the server and json is not
-  // used to send the image only text data is sent by json
-  const formData = new FormData();
-  formData.append("title", title);
-  formData.append("body", body);
-  formData.append("image", image);
-  formData.append("_method", "PUT"); // Use PUT method for update so when the api is laravel based we write psot instead of put
-  // in the await axios.post(url, formData, config); but we add _method: "PUT" to the formData
-  const updateButton = document.querySelector(".update-btn");
-  const url = `https://tarmeezacademy.com/api/v1/posts/${updateButton.id}`;
-  const token = localStorage.getItem("token");
-  const config = {
-    headers: {
-      Authorization: `Bearer ${token}`,
-    },
-  };
+
+  // Validate title format
+  if (!validatePostTitle(title)) {
+    setAlert("Title must be 3-100 characters and contain only letters, numbers, spaces, and basic punctuation", "warning");
+    return;
+  }
+
+  // Validate content format
+  if (!validatePostContent(body)) {
+    setAlert("Content must be 10-1000 characters and contain only letters, numbers, spaces, and basic punctuation", "warning");
+    return;
+  }
+
+  showLoader(); // Show loader after validation passes
 
   try {
-    const response = await axios.post(url, formData, config);
+    // Prepare form data
+    const formData = new FormData();
+    formData.append("title", title);
+    formData.append("body", body);
+    
+    if (image) {
+      const validation = await validateFile(image);
+      if (!validation.valid) {
+        setAlert(validation.error, "danger");
+        hideLoader();
+        return;
+      }
+
+      // Sanitize filename
+      const sanitizedFile = new File([image], sanitizeFileName(image.name), {
+        type: image.type,
+      });
+
+      formData.append("image", sanitizedFile);
+    }
+    formData.append("_method", "PUT"); // Laravel method spoofing
+
+    const updateButton = document.querySelector(".update-btn");
+    const token = localStorage.getItem("token");
+    
+    const response = await axios.post(
+      `https://tarmeezacademy.com/api/v1/posts/${updateButton.id}`,
+      formData,
+      {
+        timeout: 30 * 1000, // 30 seconds for file upload
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'multipart/form-data'
+        }
+      }
+    );
+    
     setAlert("Post updated successfully", "success");
+    
+    // Clear form fields
+    titleInput.value = "";
+    bodyInput.value = "";
+    imageInput.value = "";
+    closeModal("updatePostModal");
+    
+    // Refresh posts and summary
     renderUserSummary();
     cards.innerHTML = "";
     currentPage = 0;
     displayUserPosts();
+    
   } catch (error) {
     console.error("Error during post update:", error);
-    let errorMessage = "An unexpected error occurred.";
-    if (error.response) {
-      if (error.response.status === 413) {
-        errorMessage = "Image too large. Please upload a smaller image.";
-      } else if (error.response.data && error.response.data.message) {
-        errorMessage = error.response.data.message;
-      } else {
-        errorMessage = `Server error: ${error.response.status}`;
-      }
-    } else if (error.request) {
-      errorMessage = "Network error: No response received from server.";
-    } else {
-      errorMessage = error.message;
+    
+    let errorMessage = "Failed to update post. Please try again.";
+    
+    // Handle specific error types
+    if (error.code === 'ECONNABORTED') {
+      errorMessage = "Update request timed out. Please check your internet connection and try again.";
+    } else if (error.response?.status === 413) {
+      errorMessage = "Image too large. Please upload a smaller image.";
+    } else if (error.response?.status === 401) {
+      errorMessage = "Your session has expired. Please log in again.";
+      clearAuthData();
+      navBar();
+    } else if (error.response?.status === 403) {
+      errorMessage = "You don't have permission to update this post.";
+    } else if (error.response?.status === 404) {
+      errorMessage = "Post not found. It may have been deleted.";
+    } else if (error.response?.status === 422) {
+      errorMessage = "Please check your input data and try again.";
+    } else if (error.response?.data?.message) {
+      errorMessage = error.response.data.message;
+    } else if (error.message.includes("Network Error")) {
+      errorMessage = "Network connection problem. Please check your internet and try again.";
     }
+    
     setAlert(errorMessage, "danger");
     closeModal("updatePostModal");
+    
   } finally {
     hideLoader(); // Hide loader after success or error
   }
-
-  titleInput.value = "";
-  bodyInput.value = "";
-  imageInput.value = "";
-  closeModal("updatePostModal");
 };
 
 // Function to show empty state message
@@ -543,11 +681,7 @@ const refreshUserPosts = () => {
   }
 };
 
-// Missing function for login modal
-const openLoginModal = () => {
-  // This function is called by the login button but the modal opens via Bootstrap data attributes
-  // So we don't need to do anything here, just prevent the error
-};
+// openLoginModal function is already defined in main.js
 
 // Initialize when DOM is loaded
 document.addEventListener("DOMContentLoaded", () => {

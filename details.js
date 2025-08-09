@@ -43,55 +43,91 @@ const sendButton = document.getElementById("comment-send");
 // sendComment Function
 
 let sendComment = async (event) => {
-  const commentText = document.getElementById("comment-input").value;
+  // Check authentication before proceeding
+  if (!checkTokenBeforeRequest()) {
+    return; // Stop if not logged in
+  }
 
-  if (commentText.trim() === "") {
-    setAlert("Comment cannot be empty.", "danger");
+  const commentInput = document.getElementById("comment-input");
+  const commentText = sanitizeInput(commentInput.value.trim());
+
+  // Basic validation
+  if (!commentText) {
+    setAlert("Comment cannot be empty.", "warning");
     return;
   }
 
-  // --- THIS IS WHERE YOU WOULD GET YOUR TOKEN ---
-  // In a real app, you would get this after the user logs in.
+  // Validate comment length and content
+  if (commentText.length < 2) {
+    setAlert("Comment must be at least 2 characters long.", "warning");
+    return;
+  }
+
+  if (commentText.length > 500) {
+    setAlert("Comment must be less than 500 characters.", "warning");
+    return;
+  }
+
+  // Validate comment format (allow letters, numbers, spaces, and basic punctuation)
+  const commentRegex = /^[a-zA-Z0-9\s\.,!?\-_\n\r]{2,500}$/;
+  if (!commentRegex.test(commentText)) {
+    setAlert("Comment contains invalid characters. Please use only letters, numbers, spaces, and basic punctuation.", "warning");
+    return;
+  }
+
   const authToken = localStorage.getItem("token");
 
   try {
     showLoader(); // Show loader while posting comment
+    
     const response = await axios.post(
-      // 1. The API endpoint URL
       `${baseUrl}/posts/${postId}/comments`,
-
-      // 2. The data payload (the object to send)
       {
         body: commentText,
         postId: postId,
       },
-
-      // 3. The config object with the Authorization header
       {
+        timeout: 15 * 1000, // 15 seconds timeout
         headers: {
           Authorization: `Bearer ${authToken}`,
-          "Content-Type": "application/json", // Often good practice to specify content type
+          "Content-Type": "application/json",
         },
       }
     );
-    const commentInput2 = document.getElementById("comment-input");
-    commentInput2.value = "";
+    
+    // Clear input and refresh post
+    commentInput.value = "";
     showPost();
-    hideLoader(); // Hide loader after posting comment
+    setAlert("Comment posted successfully!", "success");
+    
   } catch (error) {
     console.error("Error posting comment:", error);
-    hideLoader(); // Hide loader if there's an error
-    // Real APIs would return a 401 or 403 error if the token is invalid
-    if (
-      error.response &&
-      (error.response.status === 401 || error.response.status === 403)
-    ) {
-      setAlert("Authorization Failed: Please check your API token.", "danger");
-      hideLoader();
-    } else {
-      setAlert("Error: Could not post your comment.", "danger");
-      hideLoader(); // Hide loader if there's an error
+    
+    let errorMessage = "Could not post your comment. Please try again.";
+    
+    // Handle specific error types
+    if (error.code === 'ECONNABORTED') {
+      errorMessage = "Comment request timed out. Please check your internet connection and try again.";
+    } else if (error.response?.status === 401) {
+      errorMessage = "Your session has expired. Please log in again.";
+      clearAuthData();
+      navBar();
+    } else if (error.response?.status === 403) {
+      errorMessage = "You don't have permission to comment on this post.";
+    } else if (error.response?.status === 404) {
+      errorMessage = "Post not found. It may have been deleted.";
+    } else if (error.response?.status === 422) {
+      errorMessage = "Please check your comment and try again.";
+    } else if (error.response?.data?.message) {
+      errorMessage = error.response.data.message;
+    } else if (error.message.includes("Network Error")) {
+      errorMessage = "Network connection problem. Please check your internet and try again.";
     }
+    
+    setAlert(errorMessage, "danger");
+    
+  } finally {
+    hideLoader(); // Hide loader after success or error
   }
 };
 
@@ -108,11 +144,11 @@ const showPost = async () => {
     const post = await fetchPost(postId);
     if (post && post.data) {
       const postData = post.data;
-      document.getElementById("post-title").textContent = postData.title;
-      document.getElementById("post-body").textContent = postData.body;
-      document.getElementById(
-        "post-author"
-      ).textContent = `@${postData.author.username}`;
+      
+      // Sanitize post data to prevent XSS
+      document.getElementById("post-title").textContent = sanitizeHTML(postData.title);
+      document.getElementById("post-body").textContent = sanitizeHTML(postData.body);
+      document.getElementById("post-author").textContent = `@${sanitizeHTML(postData.author.username)}`;
       document.getElementById("post-image").src = postData.image;
 
       const commentsSection = document.getElementById("comments-section");
@@ -126,6 +162,11 @@ const showPost = async () => {
             typeof comment.author.profile_image === "string"
               ? comment.author.profile_image
               : "./profile-pics/1.jpg";
+          
+          // Sanitize comment data to prevent XSS
+          const sanitizedUsername = sanitizeHTML(comment.author.username);
+          const sanitizedCommentBody = sanitizeHTML(comment.body);
+          
           commentsHtml += `
             <div class="comment">
               <img
@@ -134,8 +175,8 @@ const showPost = async () => {
                 alt="User Avatar"
                 style="width: 40px; height: 40px"
               />
-              <strong>@${comment.author.username}:</strong>
-              <p>${comment.body}</p>
+              <strong>@${sanitizedUsername}:</strong>
+              <p>${sanitizedCommentBody}</p>
             </div>
 
           `;

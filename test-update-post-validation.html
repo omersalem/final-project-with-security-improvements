@@ -1,0 +1,251 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Update Post Image Validation Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 20px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        .result {
+            margin-top: 10px;
+            padding: 10px;
+            border-radius: 3px;
+        }
+        .success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+        .info {
+            background-color: #d1ecf1;
+            color: #0c5460;
+            border: 1px solid #bee5eb;
+        }
+    </style>
+</head>
+<body>
+    <h1>Update Post Image Validation Test</h1>
+    
+    <div class="test-section">
+        <h2>Test Update Post Image Validation</h2>
+        <p>This test simulates the updatePost function's image validation:</p>
+        
+        <div class="mb-3">
+            <label for="updatepostTitle" class="form-label">Title</label>
+            <input type="text" id="updatepostTitle" value="Test Post Title" style="width: 100%; padding: 8px;">
+        </div>
+        
+        <div class="mb-3">
+            <label for="updatepostContent" class="form-label">Content</label>
+            <textarea id="updatepostContent" style="width: 100%; padding: 8px; height: 100px;">This is test content for the post update.</textarea>
+        </div>
+        
+        <div class="mb-3">
+            <label for="updatepostImage" class="form-label">Post Image</label>
+            <input type="file" id="updatepostImage" accept="image/*" style="width: 100%; padding: 8px;">
+        </div>
+        
+        <button onclick="testUpdatePostValidation()" style="padding: 10px 20px; background: #007bff; color: white; border: none; border-radius: 4px;">Test Update Post Validation</button>
+        <div id="result" class="result" style="display: none;"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>Test Results</h2>
+        <p>This test will verify that the updatePost function:</p>
+        <ul>
+            <li>Properly validates image files using the fixed validateFile function</li>
+            <li>Handles the async validation correctly</li>
+            <li>Shows appropriate error messages for invalid files</li>
+            <li>Accepts valid image files</li>
+        </ul>
+    </div>
+
+    <script>
+        // Copy the fixed validateFile function from main.js
+        const validateFile = async (file, options = {}) => {
+            const defaults = {
+                maxSize: 5 * 1024 * 1024, // 5MB
+                allowedTypes: ["image/jpeg", "image/png", "image/gif", "image/webp"],
+                allowedExtensions: [".jpg", ".jpeg", ".png", ".gif", ".webp"],
+            };
+
+            const config = { ...defaults, ...options };
+
+            if (!file) {
+                return { valid: false, error: "No file selected" };
+            }
+
+            // Check file size
+            if (file.size > config.maxSize) {
+                const maxSizeMB = config.maxSize / (1024 * 1024);
+                return {
+                    valid: false,
+                    error: `File size must be less than ${maxSizeMB}MB`,
+                };
+            }
+
+            // Check file type
+            if (!config.allowedTypes.includes(file.type)) {
+                return {
+                    valid: false,
+                    error: "File type not allowed. Please use JPG, PNG, GIF, or WebP images.",
+                };
+            }
+
+            // Check file extension
+            const fileName = file.name.toLowerCase();
+            const hasValidExtension = config.allowedExtensions.some((ext) =>
+                fileName.endsWith(ext)
+            );
+            if (!hasValidExtension) {
+                return { valid: false, error: "File extension not allowed." };
+            }
+
+            // Additional security: Check if file is actually an image
+            return new Promise((resolve) => {
+                const img = new Image();
+                const url = URL.createObjectURL(file);
+
+                img.onload = () => {
+                    URL.revokeObjectURL(url);
+                    resolve({ valid: true });
+                };
+
+                img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    resolve({ valid: false, error: "File is not a valid image." });
+                };
+
+                img.src = url;
+            });
+        };
+
+        // Copy validation functions from main.js
+        const sanitizeInput = (input) => {
+            if (typeof input !== "string") return input;
+            return input
+                .replace(/[<>]/g, "")
+                .replace(/javascript:/gi, "")
+                .replace(/on\w+=/gi, "")
+                .trim();
+        };
+
+        const validatePostTitle = (title) => {
+            const titleRegex = /^[a-zA-Z0-9\s\.,!?\-_]{3,100}$/;
+            return titleRegex.test(title);
+        };
+
+        const validatePostContent = (content) => {
+            const contentRegex = /^[a-zA-Z0-9\s\.,!?\-_\n\r]{10,1000}$/;
+            return contentRegex.test(content);
+        };
+
+        const sanitizeFileName = (fileName) => {
+            return fileName
+                .replace(/[^a-zA-Z0-9.-]/g, "_")
+                .replace(/\.+/g, ".")
+                .substring(0, 100);
+        };
+
+        // Simulate the updatePost function's validation logic
+        async function testUpdatePostValidation() {
+            const titleInput = document.getElementById("updatepostTitle");
+            const bodyInput = document.getElementById("updatepostContent");
+            const imageInput = document.getElementById("updatepostImage");
+            const resultDiv = document.getElementById('result');
+            
+            // Sanitize inputs
+            const title = sanitizeInput(titleInput.value.trim());
+            const body = sanitizeInput(bodyInput.value.trim());
+            const image = imageInput.files[0];
+
+            resultDiv.innerHTML = '<div class="info">Testing update post validation...</div>';
+            resultDiv.style.display = 'block';
+
+            try {
+                // Basic validation
+                if (!title || !body) {
+                    resultDiv.innerHTML = '<div class="error"><strong>✗ Validation Failed!</strong><br>Please fill in both title and content</div>';
+                    return;
+                }
+
+                // Validate title format
+                if (!validatePostTitle(title)) {
+                    resultDiv.innerHTML = '<div class="error"><strong>✗ Validation Failed!</strong><br>Title must be 3-100 characters and contain only letters, numbers, spaces, and basic punctuation</div>';
+                    return;
+                }
+
+                // Validate content format
+                if (!validatePostContent(body)) {
+                    resultDiv.innerHTML = '<div class="error"><strong>✗ Validation Failed!</strong><br>Content must be 10-1000 characters and contain only letters, numbers, spaces, and basic punctuation</div>';
+                    return;
+                }
+
+                // Test image validation if image is provided
+                if (image) {
+                    const validation = await validateFile(image);
+                    if (!validation.valid) {
+                        resultDiv.innerHTML = `
+                            <div class="error">
+                                <strong>✗ Image Validation Failed!</strong><br>
+                                File: ${image.name}<br>
+                                Error: ${validation.error}
+                            </div>
+                        `;
+                        return;
+                    }
+
+                    // Test filename sanitization
+                    const sanitizedFile = new File([image], sanitizeFileName(image.name), {
+                        type: image.type,
+                    });
+
+                    resultDiv.innerHTML = `
+                        <div class="success">
+                            <strong>✓ Update Post Validation Passed!</strong><br>
+                            Title: ${title}<br>
+                            Content: ${body.substring(0, 50)}...<br>
+                            Image: ${image.name} (${(image.size / 1024 / 1024).toFixed(2)} MB)<br>
+                            Sanitized filename: ${sanitizedFile.name}<br>
+                            Type: ${image.type}
+                        </div>
+                    `;
+                } else {
+                    resultDiv.innerHTML = `
+                        <div class="success">
+                            <strong>✓ Update Post Validation Passed!</strong><br>
+                            Title: ${title}<br>
+                            Content: ${body.substring(0, 50)}...<br>
+                            No image provided (this is valid for updates)
+                        </div>
+                    `;
+                }
+            } catch (error) {
+                resultDiv.innerHTML = `
+                    <div class="error">
+                        <strong>✗ Validation Error!</strong><br>
+                        Error: ${error.message}
+                    </div>
+                `;
+            }
+        }
+    </script>
+</body>
+</html>

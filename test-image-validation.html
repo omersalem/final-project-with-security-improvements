@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Image Validation Test</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .test-section {
+            margin: 20px 0;
+            padding: 20px;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+        }
+        .result {
+            margin-top: 10px;
+            padding: 10px;
+            border-radius: 3px;
+        }
+        .success {
+            background-color: #d4edda;
+            color: #155724;
+            border: 1px solid #c3e6cb;
+        }
+        .error {
+            background-color: #f8d7da;
+            color: #721c24;
+            border: 1px solid #f5c6cb;
+        }
+    </style>
+</head>
+<body>
+    <h1>Image Validation Test</h1>
+    
+    <div class="test-section">
+        <h2>Test Image Upload Validation</h2>
+        <p>Select an image file to test the validation:</p>
+        <input type="file" id="testImage" accept="image/*">
+        <button onclick="testValidation()">Test Validation</button>
+        <div id="result" class="result" style="display: none;"></div>
+    </div>
+
+    <div class="test-section">
+        <h2>Test Results</h2>
+        <p>This test will verify that:</p>
+        <ul>
+            <li>Valid image files (JPG, PNG, GIF, WebP) are accepted</li>
+            <li>Invalid file types are rejected</li>
+            <li>Files larger than 5MB are rejected</li>
+            <li>Files are validated as actual images</li>
+        </ul>
+    </div>
+
+    <script>
+        // Copy the fixed validateFile function from main.js
+        const validateFile = async (file, options = {}) => {
+            const defaults = {
+                maxSize: 5 * 1024 * 1024, // 5MB
+                allowedTypes: ["image/jpeg", "image/png", "image/gif", "image/webp"],
+                allowedExtensions: [".jpg", ".jpeg", ".png", ".gif", ".webp"],
+            };
+
+            const config = { ...defaults, ...options };
+
+            if (!file) {
+                return { valid: false, error: "No file selected" };
+            }
+
+            // Check file size
+            if (file.size > config.maxSize) {
+                const maxSizeMB = config.maxSize / (1024 * 1024);
+                return {
+                    valid: false,
+                    error: `File size must be less than ${maxSizeMB}MB`,
+                };
+            }
+
+            // Check file type
+            if (!config.allowedTypes.includes(file.type)) {
+                return {
+                    valid: false,
+                    error: "File type not allowed. Please use JPG, PNG, GIF, or WebP images.",
+                };
+            }
+
+            // Check file extension
+            const fileName = file.name.toLowerCase();
+            const hasValidExtension = config.allowedExtensions.some((ext) =>
+                fileName.endsWith(ext)
+            );
+            if (!hasValidExtension) {
+                return { valid: false, error: "File extension not allowed." };
+            }
+
+            // Additional security: Check if file is actually an image
+            return new Promise((resolve) => {
+                const img = new Image();
+                const url = URL.createObjectURL(file);
+
+                img.onload = () => {
+                    URL.revokeObjectURL(url);
+                    resolve({ valid: true });
+                };
+
+                img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    resolve({ valid: false, error: "File is not a valid image." });
+                };
+
+                img.src = url;
+            });
+        };
+
+        async function testValidation() {
+            const fileInput = document.getElementById('testImage');
+            const resultDiv = document.getElementById('result');
+            
+            if (!fileInput.files || fileInput.files.length === 0) {
+                resultDiv.innerHTML = '<div class="error">Please select a file first.</div>';
+                resultDiv.style.display = 'block';
+                return;
+            }
+
+            const file = fileInput.files[0];
+            resultDiv.innerHTML = '<div>Testing file validation...</div>';
+            resultDiv.style.display = 'block';
+
+            try {
+                const result = await validateFile(file);
+                
+                if (result.valid) {
+                    resultDiv.innerHTML = `
+                        <div class="success">
+                            <strong>✓ Validation Passed!</strong><br>
+                            File: ${file.name}<br>
+                            Size: ${(file.size / 1024 / 1024).toFixed(2)} MB<br>
+                            Type: ${file.type}
+                        </div>
+                    `;
+                } else {
+                    resultDiv.innerHTML = `
+                        <div class="error">
+                            <strong>✗ Validation Failed!</strong><br>
+                            File: ${file.name}<br>
+                            Error: ${result.error}
+                        </div>
+                    `;
+                }
+            } catch (error) {
+                resultDiv.innerHTML = `
+                    <div class="error">
+                        <strong>✗ Validation Error!</strong><br>
+                        Error: ${error.message}
+                    </div>
+                `;
+            }
+        }
+    </script>
+</body>
+</html>
