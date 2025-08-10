@@ -66,8 +66,7 @@ const displayUserPosts = async (targetUserId = null) => {
         ? post.author.profile_image
         : "./profile-pics/1.jpg";
     const postElement = document.createElement("div");
-    // Use a neutral wrapper to avoid conflicting with global .card styles
-    postElement.className = "post-wrapper";
+    postElement.className = "post-card fade-in-up";
     const tags = await fetchTags(post.id);
 
     postElement.dataset.id = post.id;
@@ -128,6 +127,15 @@ const displayUserPosts = async (targetUserId = null) => {
           </div>
   </div>
 `;
+    const cardEl = postElement.querySelector('.card');
+    cardEl?.addEventListener('mousemove', (e) => {
+      const rect = cardEl.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      postElement.style.setProperty('--x', x + 'px');
+      postElement.style.setProperty('--y', y + 'px');
+    });
+
     const tagsContainer = postElement.querySelector(".tags");
     for (const tag of tags) {
       const tagElement = document.createElement("span");

@@ -83,7 +83,7 @@ const displayPosts = async () => {
         ? post.author.profile_image
         : "./profile-pics/1.jpg";
     const postElement = document.createElement("div");
-    postElement.className = "card"; // Add a class for styling
+    postElement.className = "post-card fade-in-up"; // enhanced card wrapper
     const tags = await fetchTags(post.id);
 
     postElement.dataset.id = post.id;
@@ -125,13 +125,13 @@ const displayPosts = async () => {
            
           </div>
 
-          <div class="card-body  d-flex flex-column align-content-center" onclick="showComments(${postId})">
+          <div class="card-body d-flex flex-column align-content-center" onclick="showComments(${postId})">
             <img
               src="${post.image}"
               class="card-img-top img-fluid  content-img"
               alt="A large, sprawling tree with green leaves."
             />
-            <p class="card-text time">
+            <p class="card-text time pt-2">
               <small class="text-muted">${post.created_at}</small>
             </p>
             <h5 class="card-title">${post.title}</h5>
@@ -147,6 +147,16 @@ const displayPosts = async () => {
           </div>
   </div>
 `;
+    const cardEl = postElement.querySelector('.card');
+    // dynamic radial glow follows mouse
+    cardEl?.addEventListener('mousemove', (e) => {
+      const rect = cardEl.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      postElement.style.setProperty('--x', x + 'px');
+      postElement.style.setProperty('--y', y + 'px');
+    });
+
     const tagsContainer = postElement.querySelector(".tags");
     for (const tag of tags) {
       const tagElement = document.createElement("span");

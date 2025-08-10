@@ -3,6 +3,7 @@ const showLoader = () => {
   const loader = document.getElementById("loader");
   if (loader) {
     loader.classList.add("show");
+    document.body.classList.add('loading');
   }
 };
 
@@ -10,6 +11,7 @@ const hideLoader = () => {
   const loader = document.getElementById("loader");
   if (loader) {
     loader.classList.remove("show");
+    document.body.classList.remove('loading');
   }
 };
 
